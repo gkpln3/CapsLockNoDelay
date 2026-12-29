@@ -10,226 +10,156 @@ func check(_ condition: @autoclosure () -> Bool, _ name: String, line: Int = #li
     }
 }
 
-func testLocks() {
-    var state = false
-    var writes = [Bool]()
-    var failure: LockFailure?
-    var released = 0
-    var closed = 0
-    let lock = CapsLockManager(io: LockIO(
-        match: { failure == .match ? 0 : 8 },
-        open: { _ in failure == .open ? nil : 9 },
-        release: { if $0 == 8 { released += 1 } },
-        close: { if $0 == 9 { closed += 1 } },
-        get: { _ in failure == .read ? nil : state },
-        set: { _, requested in
-            writes.append(requested)
-            if failure == .write { return false }
-            if failure != .verify { state = requested }
+func testPresses() {
+    var current: String? = "TH"
+    var requests = [String]()
+    var reads = 0
+    let sources = InputSourceManager(current: { reads += 1; return current })
+    func layout(_ id: String, _ language: String) -> Layout {
+        Layout(id: id, languages: [language], select: {
+            requests.append(id)
+            current = id
             return true
-        }
-    ))
-    for error in [LockFailure.match, .open, .read, .write] {
-        failure = error
-        check(lock.completeTap(startedOn: false) == .failure(error), "report \(error)")
+        })
     }
-    check(released == 3 && closed == 2, "balance resources including failed open")
-    failure = nil
-    check(lock.completeTap(startedOn: false) == .success(true), "retry from real state")
-    check(writes == [true, true], "failed ON must not prime OFF")
-    check(lock.completeTap(startedOn: false) == .success(true) && writes.count == 2, "already handled")
-    state = false
-    check(lock.completeTap(startedOn: true) == .success(false) && writes.count == 2, "external OFF")
-    failure = .verify
-    check(lock.completeTap(startedOn: false) == .failure(.verify), "ineffective write")
-    failure = nil
-    state = true
-    check(lock.completeTap(startedOn: true) == .success(false) && !state, "short tap off")
-    check(released == 8 && closed == 7, "one close and release per successful open")
-}
-
-func testEdges() {
-    var taps = TapTracker()
-    check(!taps.accept(down: false, time: 1), "orphan up")
-    check(!taps.accept(down: true, time: 2), "down")
-    check(!taps.accept(down: true, time: 2.01), "duplicate down")
-    check(taps.accept(down: false, time: 2.03), "short tap")
-    check(!taps.accept(down: false, time: 2.03), "duplicate up")
-    for t in [2.04, 2.08, 2.12] {
-        _ = taps.accept(down: true, time: t)
-        check(taps.accept(down: false, time: t + 0.02), "rapid tap")
+    sources.update([layout("TH", "th-TH"), layout("ABC", "en-US")])
+    let session = KeyboardSession { _ = sources.switchLanguage() }
+    session.connect(1, since: 10)
+    session.receive(device: 1, value: 0, stamp: 11)
+    session.receive(device: 1, value: 1, stamp: 10)
+    session.receive(device: 1, value: 2, stamp: 12)
+    session.receive(device: 2, value: 1, stamp: 13)
+    check(reads == 0, "orphan up, stale down, invalid value and unknown keyboard")
+    session.receive(device: 1, value: 1, stamp: 14)
+    check(requests == ["ABC"] && current == "ABC", "first simulated character sees English before up")
+    let initialReads = reads
+    session.connect(1, since: 15)
+    session.connect(2, since: 15)
+    session.receive(device: 1, value: 1, stamp: 16)
+    session.receive(device: 1, value: 0, stamp: 16)
+    session.receive(device: 1, value: 0, stamp: 13)
+    session.receive(device: 1, value: 1, stamp: 1_000_000)
+    check(reads == initialReads, "repeat, duplicate attach and long hold do no source work")
+    session.receive(device: 2, value: 1, stamp: 17)
+    check(requests == ["ABC", "TH"] && current == "TH", "independent down sees Thai before either release")
+    session.disconnect(2)
+    session.receive(device: 2, value: 1, stamp: 18)
+    session.receive(device: 1, value: 1, stamp: 1_000_001)
+    session.connect(2, since: 20)
+    session.receive(device: 2, value: 1, stamp: 19)
+    session.receive(device: 2, value: 0, stamp: 21)
+    check(requests.count == 2, "removal and stale callbacks cannot rearm another keyboard")
+    session.receive(device: 2, value: 1, stamp: 22)
+    check(requests.last == "ABC" && requests.count == 3, "reconnected keyboard rearmed")
+    current = "TH"
+    session.receive(device: 1, value: 0, stamp: 1_000_002)
+    session.receive(device: 1, value: 0, stamp: 1_000_003)
+    check(current == "TH" && requests.count == 3, "release leaves external change alone")
+    for i: UInt64 in 0..<20 {
+        let t = 1_000_004 + 2 * i
+        session.receive(device: 1, value: 1, stamp: t)
+        check(current == (i % 2 == 0 ? "ABC" : "TH"), "rapid press uses current language")
+        session.receive(device: 1, value: 0, stamp: t + 1)
+        session.receive(device: 1, value: 1, stamp: t)
     }
-    _ = taps.accept(down: true, time: 3)
-    _ = taps.accept(down: true, time: 3.8)
-    check(!taps.accept(down: false, time: 3.81), "hold with repeat")
-    _ = taps.accept(down: true, time: 4)
-    taps = TapTracker()
-    check(!taps.accept(down: false, time: 4.01), "stale release after restart")
+    check(requests.count == 23, "every fast press handled exactly once")
+    session.stop()
+    session.connect(1, since: 1)
+    session.receive(device: 1, value: 1, stamp: 2_000_000)
+    check(requests.count == 23 && !session.hasKeyboard, "late callbacks after stop ignored")
 }
 
 func testSources() {
-    let sources = [Layout(id: "TH", languages: ["th-TH"]), Layout(id: "ABC", languages: ["en"])]
-    check(Layout.next(from: "TH", in: sources) == "ABC", "Thai to English")
-    check(Layout.next(from: "ABC", in: sources) == "TH", "English to Thai")
-    check(Layout.next(from: "DE", in: sources) == nil, "leave unrelated layout alone")
-    check(Layout.next(from: "ABC", in: [sources[1]]) == nil, "missing Thai")
-    check(Layout.next(from: "ABC", in: [sources[0]]) == nil, "missing English")
-    check(Layout.next(from: "TH", in: sources, current: "ABC") == nil, "system switched already")
+    var current: String? = "TH"
+    var requests = [String]()
+    var accept = false
+    var confirm = false
+    let sources = InputSourceManager(current: { current })
+    let thai = Layout(id: "TH", languages: ["th", "en"], select: { current = "TH"; return true })
+    let other = Layout(id: "DE", languages: ["de", "en"], select: { fatalError() })
+    let english = Layout(id: "ABC", languages: ["en"], select: {
+        requests.append("ABC")
+        if accept { current = confirm ? "ABC" : nil }
+        return accept
+    })
+    let us = Layout(id: "US", languages: ["en-US"], select: {
+        requests.append("US")
+        current = "US"
+        return true
+    })
+    sources.update([thai, other])
+    check(!sources.hasPair && sources.switchLanguage() == .missingPair, "secondary language is not a layout")
+    sources.update([thai, english, us, other])
+    check(sources.hasPair, "enabled pair")
+    current = "DE"
+    check(sources.switchLanguage() == .unsupported && requests.isEmpty, "unrelated source")
+    current = nil
+    check(sources.switchLanguage() == .unsupported && requests.isEmpty, "unreadable current")
+    current = "TH"
+    var result: Activity?
+    let session = KeyboardSession { result = sources.switchLanguage() }
+    session.connect(1, since: 1)
+    session.receive(device: 1, value: 1, stamp: 2)
+    check(result == .selectionFailed && requests == ["ABC"], "rejected; never try a second layout")
+    accept = true
+    session.receive(device: 1, value: 1, stamp: 3)
+    session.receive(device: 1, value: 0, stamp: 4)
+    check(requests.count == 1, "failure does not rearm until release")
+    session.receive(device: 1, value: 1, stamp: 5)
+    check(result == .selectionFailed && requests.count == 2, "missing readback does not retry")
+    session.receive(device: 1, value: 0, stamp: 6)
+    current = "TH"
+    confirm = true
+    session.receive(device: 1, value: 1, stamp: 7)
+    check(result == .ready && requests.count == 3, "next genuine down retries")
+    sources.update([thai, us])
+    check(sources.switchLanguage() == .unsupported, "removed source cannot trigger")
+    current = "TH"
+    check(sources.switchLanguage() == .ready && requests.last == "US", "target replaced without stale selection")
+    sources.update([])
+    check(!sources.hasPair && sources.switchLanguage() == .missingPair, "cleared pair")
 }
 
 func testPolicy() {
-    check(RomanSwitch.parse(nil) == .missing, "missing preference")
-    check(RomanSwitch.parse(" 0\n") == .off, "normal")
-    check(RomanSwitch.parse("1") == .on, "macOS switches")
-    for raw in ["", "-1", "true", "error"] {
-        check(RomanSwitch.parse(raw) == .invalid, "invalid \(raw)")
+    check(RomanSwitch.parse(" 0\n") == .off, "explicit off")
+    check(RomanSwitch.parse("1") == .on, "macOS owns switching")
+    for value: String? in [nil, "", "-1", "true", "error"] {
+        check(RomanSwitch.parse(value) == .unknown, "unreadable preference fails closed")
     }
-    for mode in Mode.allCases {
-        check(route(enabled: false, mode: mode, roman: .off, pair: true) == .disabled, "disabled")
-        check(route(enabled: true, mode: mode, roman: .on, pair: true) == .system, "never fight macOS")
-        check(route(enabled: true, mode: mode, roman: .invalid, pair: true) == .unknown, "fail closed")
-    }
-    check(route(enabled: true, mode: .automatic, roman: .missing, pair: false) == .native, "unset default")
-    check(route(enabled: true, mode: .compatibility, roman: .off, pair: false) == .lock, "forced fallback")
-    check(route(enabled: true, mode: .language, roman: .off, pair: false) == .missingPair, "needs layouts")
-    check(route(enabled: true, mode: .language, roman: .off, pair: true) == .language, "explicit switching")
-    check(monitorStatus(allowed: false, start: { fatalError() }) == .permission, "revocation")
-    check(monitorStatus(allowed: true, start: { false }) == .failed, "registration failure")
-    check(monitorStatus(allowed: true, start: { true }) == .active, "retry")
+    check(blocker(roman: .on, pair: true, allowed: true) == .conflict, "system guard")
+    check(blocker(roman: .unknown, pair: true, allowed: true) == .unknown, "setting guard")
+    check(blocker(roman: .off, pair: false, allowed: true) == .missingPair, "pair guard")
+    check(blocker(roman: .off, pair: true, allowed: false) == .permission, "revoked")
+    check(blocker(roman: .off, pair: true, allowed: true) == nil, "automatically start when safe")
+    var permissionChecks = 0
+    func permission() -> Bool { permissionChecks += 1; return true }
+    _ = blocker(roman: .unknown, pair: true, allowed: permission())
+    _ = blocker(roman: .on, pair: true, allowed: permission())
+    _ = blocker(roman: .off, pair: false, allowed: permission())
+    check(permissionChecks == 0, "inactive configurations skip even preflight")
+    check(Activity.permission.title.contains("Input Monitoring"), "permission recovery")
+    check(Activity.conflict.title.contains("Caps Lock"), "conflict instructions")
+    check(Activity.ready.title.contains("ไทย"), "language status")
+    check(Activity.waiting.title.contains("keyboard"), "waiting for device")
     check(settingsHint(opened: false)?.contains("Input Monitoring") == true, "manual path")
+    check(settingsHint(opened: false)?.contains("Retry") == false, "no removed Retry command in manual steps")
+    check(!Activity.unavailable.title.contains("Retry"), "keyboard recovery is automatic")
     check(settingsHint(opened: true) == nil, "opened")
 }
 
-func testNative() {
-    var property: String? = "(null)"
-    var writes = [Int]()
-    var effective = true
-    var native = NativeDelay(read: { property }, write: { value in
-        writes.append(value)
-        if effective { property = String(value) }
-        return true
-    })
-    check(native.enable() == .active && writes == [0], "apply and read back")
-    check(native.enable() == .active && writes == [0], "idempotent")
-    property = "(null)"
-    check(native.enable() == .active && writes == [0, 0], "recover reset after wake")
-    check(native.restore() && writes.last == -1, "disable restores default")
-    property = "0"
-    check(native.enable() == .active && native.restore() && property == "0", "preserve existing zero")
-    property = "250"
-    check(native.enable() == .fallback && property == "250", "preserve custom delay")
-    property = "-1"
-    effective = false
-    check(native.enable() == .fallback, "successful command without effect")
-    effective = true
-    check(native.enable() == .active, "retry")
-    property = "100"
-    check(native.enable() == .fallback && native.restore() && property == "100", "third party change")
-    property = nil
-    check(native.enable() == .fallback, "unavailable")
-    property = ""
-    check(native.enable() == .fallback, "empty output")
-    property = "-1"
-    check(native.enable() == .active, "prepare restore")
-    effective = false
-    check(!native.restore(), "restore not confirmed")
-    effective = true
-    check(native.restore() && property == "-1", "retry restoration")
-    check(native.enable() == .active, "enable before external reset")
-    property = "-1"
-    check(native.enable() == .fallback && property == "-1", "do not undo external reset")
-    var uncertain = NativeDelay(read: { property }, write: { _ in property = nil; return true })
-    check(uncertain.enable() == .uncertain && !uncertain.restore(), "do not start both handlers")
-    property = "-1"
-    var rejected = NativeDelay(read: { property }, write: { _ in false })
-    check(rejected.enable() == .fallback && !rejected.owned, "failed command")
-    var partial = NativeDelay(read: { property }, write: { value in
-        property = String(value)
-        return value != 0
-    })
-    check(partial.enable() == .active && partial.owned, "failed command changed live value")
-    check(partial.restore() && property == "-1", "undo confirmed partial write")
-}
-
-func testSession() {
-    var state = false
-    var writes = 0
-    let lock = CapsLockManager(io: LockIO(
-        match: { 1 }, open: { _ in 2 }, release: { _ in }, close: { _ in },
-        get: { _ in state }, set: { _, next in writes += 1; state = next; return true }
-    ))
-    let session = TapSession(lock: lock)
-    check(session.reset() == nil, "arm with live state")
-    func tap(_ time: Double, duration: Double = 0.02) {
-        for down in [true, true, false, false] {
-            let error = session.edge(down: down, time: down ? time : time + duration)
-            check(error == nil, "no edge failure")
-        }
-    }
-    tap(1)
-    check(state && writes == 1, "one write on short tap")
-    state = false
-    tap(1.04)
-    check(!state && writes == 1, "system released lock before callback")
-    tap(1.08)
-    check(state && writes == 2, "next rapid tap")
-    _ = session.edge(down: true, time: 2)
-    state = false
-    _ = session.edge(down: false, time: 2.02)
-    check(!state && writes == 2, "system handled during press")
-    tap(3, duration: 0.5)
-    check(!state && writes == 2, "hold delegated")
-    _ = session.edge(down: true, time: 4)
-    _ = session.reset()
-    _ = session.edge(down: false, time: 4.01)
-    check(writes == 2, "reconnect invalidates pending press")
-}
-
 func testMenu() {
-    check(Activity.disabled.title == "Inactive — Disabled", "no activation on launch")
-    check(Activity.native.title.contains("unverified"), "no claim of hardware success")
-    check(Activity.permission.title.contains("Input Monitoring"), "actionable permission status")
-    check(Activity.compatibility.title.contains("Active"), "monitor confirmed")
-    check(Activity.failed("Retry").title == "Inactive — Retry", "recoverable failure")
-    check(Activity.language.title.contains("ไทย"), "explicit language mode")
-    check(Activity.waiting.title.hasPrefix("Inactive"), "no keyboard attached")
+    let app = AppDelegate()
+    let menu = NSMenu()
+    app.menuNeedsUpdate(menu)
+    app.menuNeedsUpdate(menu)
+    let titles = menu.items.filter { !$0.isSeparatorItem }.map { $0.title }
+    check(titles == [Activity.waiting.title, "Quit CapsLockNoDelay"], "start without Enable or a saved mode: \(titles)")
+    check(menu.items.last?.keyEquivalent == "q", "Quit remains available")
 }
 
-func testLanguageTaps() {
-    var current = "TH"
-    var selections = [String]()
-    let sources = [Layout(id: "TH", languages: ["th"]), Layout(id: "ABC", languages: ["en"])]
-    let session = TapSession(lock: nil, currentSource: { current }, switchSource: { start in
-        guard let next = Layout.next(from: start, in: sources) else { return false }
-        selections.append(next)
-        current = next
-        return true
-    })
-    for time in [1.0, 1.05] {
-        _ = session.edge(down: true, time: time)
-        _ = session.edge(down: true, time: time + 0.01)
-        check(session.edge(down: false, time: time + 0.02) == nil, "language tap")
-        _ = session.edge(down: false, time: time + 0.03)
-    }
-    check(selections == ["ABC", "TH"], "one selection per tap")
-    _ = session.edge(down: true, time: 2)
-    current = "ABC"
-    _ = session.edge(down: false, time: 2.05)
-    _ = session.edge(down: true, time: 3)
-    _ = session.edge(down: false, time: 3.5)
-    check(selections.count == 2, "system switch and hold are left alone")
-    current = "other"
-    _ = session.edge(down: true, time: 4)
-    check(session.edge(down: false, time: 4.02)?.contains("Retry") == true, "language retry")
-}
-
-testLanguageTaps()
 testMenu()
-testSession()
+testPresses()
 testSources()
 testPolicy()
-testNative()
-testLocks()
-testEdges()
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

@@ -1,85 +1,60 @@
 import Cocoa
 import IOKit.hid
 
-final class TapSession {
-    private let lock: CapsLockManager?
-    private let currentSource: () -> String?
-    private let switchSource: (String) -> Bool
-    private var before: Bool?
-    private var layout: String?
-    private var taps = TapTracker()
-
-    init(lock: CapsLockManager?, currentSource: @escaping () -> String? = { InputSourceManager.current },
-         switchSource: @escaping (String) -> Bool = InputSourceManager.completeTap) {
-        self.lock = lock
-        self.currentSource = currentSource
-        self.switchSource = switchSource
+final class KeyboardSession {
+    private struct Key {
+        var stamp: UInt64
+        var down = false
     }
 
-    func reset() -> String? {
-        taps = TapTracker()
-        layout = nil
-        return refreshLock()
+    private var keyboards = [UInt: Key]()
+    private var onPress: (() -> Void)?
+    var hasKeyboard: Bool { !keyboards.isEmpty }
+    var active: Bool { onPress != nil }
+
+    init(onPress: @escaping () -> Void) {
+        self.onPress = onPress
     }
 
-    func refreshLock() -> String? {
-        guard taps.pressedAt == nil, let lock = lock else { return nil }
-        return record(lock.read())
+    func connect(_ device: UInt, since stamp: UInt64) {
+        guard active, keyboards[device] == nil else { return }
+        keyboards[device] = Key(stamp: stamp)
     }
 
-    private func record(_ result: Result<Bool, LockFailure>) -> String? {
-        switch result {
-        case .success(let current):
-            before = current
-            return nil
-        case .failure(let error):
-            before = nil
-            return "Caps Lock \(error) failed. Choose Retry."
-        }
+    func disconnect(_ device: UInt) {
+        keyboards.removeValue(forKey: device)
     }
 
-    func edge(down: Bool, time: TimeInterval) -> String? {
-        let wasDown = taps.pressedAt != nil
-        let short = taps.accept(down: down, time: time)
-        if down && !wasDown && taps.pressedAt != nil && lock == nil {
-            layout = currentSource()
-        }
-        guard !down && wasDown && taps.pressedAt == nil else { return nil }
-        defer { layout = nil }
-        guard short else { return refreshLock() }
-        if let lock = lock {
-            guard let start = before else { return refreshLock() }
-            return record(lock.completeTap(startedOn: start))
-        }
-        if let start = layout, let current = currentSource(), current != start { return nil }
-        guard let start = layout, switchSource(start) else {
-            return "Select Thai or English under Input Sources, then Retry."
-        }
-        return nil
+    func receive(device: UInt, value: Int, stamp: UInt64) {
+        guard var key = keyboards[device], stamp > key.stamp,
+              value == 0 || value == 1 else { return }
+        let firstDown = value == 1 && !key.down
+        key.stamp = stamp
+        key.down = value == 1
+        keyboards[device] = key
+        if firstDown { onPress?() }
+    }
+
+    func stop() {
+        onPress = nil
+        keyboards.removeAll()
     }
 }
 
 final class KeyboardMonitor {
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, 0)
-    private var active = false
-    private let session: TapSession
-    private let valid: () -> Bool
-    private let failure: (String) -> Void
-    private var clock = mach_timebase_info_data_t()
+    private let session: KeyboardSession
+    private let changed: () -> Void
+    private let failure: () -> Void
+    var hasKeyboard: Bool { session.hasKeyboard }
 
-    var hasKeyboard: Bool {
-        guard let devices = IOHIDManagerCopyDevices(manager) else { return false }
-        return CFSetGetCount(devices) > 0
-    }
-
-    init(session: TapSession, valid: @escaping () -> Bool, failure: @escaping (String) -> Void) {
-        self.session = session
-        self.valid = valid
+    init(onPress: @escaping () -> Void, changed: @escaping () -> Void, failure: @escaping () -> Void) {
+        session = KeyboardSession(onPress: onPress)
+        self.changed = changed
         self.failure = failure
     }
 
     func start() -> Bool {
-        guard mach_timebase_info(&clock) == KERN_SUCCESS else { return false }
         IOHIDManagerSetDeviceMatching(manager, [
             kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop,
             kIOHIDDeviceUsageKey: kHIDUsage_GD_Keyboard
@@ -93,15 +68,16 @@ final class KeyboardMonitor {
             return false
         }
         let context = Unmanaged.passUnretained(self).toOpaque()
-        let changed: IOHIDDeviceCallback = { context, status, _, _ in
+        IOHIDManagerRegisterDeviceMatchingCallback(manager, { context, status, _, device in
             guard let context = context else { return }
             let monitor = Unmanaged<KeyboardMonitor>.fromOpaque(context).takeUnretainedValue()
-            guard monitor.active else { return }
-            if status != kIOReturnSuccess { monitor.failure("Keyboard unavailable. Choose Retry.") }
-            else if let error = monitor.session.reset() { monitor.failure(error) }
-        }
-        IOHIDManagerRegisterDeviceMatchingCallback(manager, changed, context)
-        IOHIDManagerRegisterDeviceRemovalCallback(manager, changed, context)
+            monitor.deviceChanged(status, device, connected: true)
+        }, context)
+        IOHIDManagerRegisterDeviceRemovalCallback(manager, { context, status, _, device in
+            guard let context = context else { return }
+            let monitor = Unmanaged<KeyboardMonitor>.fromOpaque(context).takeUnretainedValue()
+            monitor.deviceChanged(status, device, connected: false)
+        }, context)
         IOHIDManagerRegisterInputValueCallback(manager, { context, status, _, value in
             guard let context = context else { return }
             let monitor = Unmanaged<KeyboardMonitor>.fromOpaque(context).takeUnretainedValue()
@@ -109,30 +85,35 @@ final class KeyboardMonitor {
         }, context)
         IOHIDManagerSetDispatchQueue(manager, .main)
         IOHIDManagerSetCancelHandler(manager) { [self] in IOHIDManagerClose(manager, 0) }
-        active = true
         IOHIDManagerActivate(manager)
         return true
     }
 
+    private func deviceChanged(_ status: IOReturn, _ device: IOHIDDevice, connected: Bool) {
+        guard session.active else { return }
+        guard status == kIOReturnSuccess else { return failure() }
+        let id = UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque())
+        if connected { session.connect(id, since: mach_absolute_time()) }
+        else { session.disconnect(id) }
+        changed()
+    }
+
     private func receive(_ status: IOReturn, _ value: IOHIDValue) {
-        guard active, valid() else { return }
-        guard status == kIOReturnSuccess else { return failure("Input unavailable. Choose Retry.") }
+        guard session.active else { return }
+        guard status == kIOReturnSuccess else { return failure() }
         let element = IOHIDValueGetElement(value)
         guard IOHIDElementGetUsagePage(element) == kHIDPage_KeyboardOrKeypad,
               IOHIDElementGetUsage(element) == kHIDUsage_KeyboardCapsLock else { return }
-        let time = Double(IOHIDValueGetTimeStamp(value)) * Double(clock.numer) / Double(clock.denom) / 1e9
-        if let error = session.edge(down: IOHIDValueGetIntegerValue(value) != 0, time: time) {
-            failure(error)
-        }
-    }
-
-    func refresh() {
-        if active, let error = session.refreshLock() { failure(error) }
+        let device = IOHIDElementGetDevice(element)
+        let stamp = IOHIDValueGetTimeStamp(value)
+        guard stamp <= mach_absolute_time() else { return }
+        session.receive(device: UInt(bitPattern: Unmanaged.passUnretained(device).toOpaque()),
+                        value: IOHIDValueGetIntegerValue(value), stamp: stamp)
     }
 
     func stop() {
-        guard active else { return }
-        active = false
+        guard session.active else { return }
+        session.stop()
         IOHIDManagerCancel(manager)
     }
 }

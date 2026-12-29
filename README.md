@@ -1,6 +1,6 @@
 # CapsLockNoDelay
 
-Make short Caps Lock taps register on macOS. This source version adds a **⇪** menu bar item and starts **disabled** on first use. [Published builds](https://github.com/gkpln3/CapsLockNoDelay/releases) may behave differently.
+Switch between Thai and English on the **first Caps Lock key-down** on macOS. Holding the key sends just one request. Release only rearms that keyboard. There is no tap duration or delay to configure. [Published builds](https://github.com/gkpln3/CapsLockNoDelay/releases) may behave differently.
 
 ## Build and install
 
@@ -18,32 +18,24 @@ The script builds an optimized Release for the current architecture with `swiftc
 
 The [Homebrew cask](https://formulae.brew.sh/cask/capslocknodelay) is disabled (`fails_gatekeeper_check`). A local ad hoc signature checks integrity, **not** developer identity or notarization. Don't disable Gatekeeper. For distribution, use Developer ID signing with the hardened runtime, [notarize the distribution](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) and staple the ticket. Check the delivered app with `codesign --verify --strict --verbose=2`, `xcrun stapler validate` and `spctl --assess --type execute --verbose=4`, each followed by its path. These distribution checks are separate from the local build.
 
-## Use the ⇪ menu
+## Set up switching
 
-Quit any other copy first (use Activity Monitor for older background-only builds). Open `~/Applications/CapsLockNoDelay.app` in Finder, choose a mode and click **Enable**. **Disable** stops handling taps without quitting. **Launch at Login** is a separate opt-in on macOS 13 and later; approve it under General → Login Items if asked. On older systems use Users & Groups → Login Items.
+1. Quit any other copy. In **System Settings → Keyboard → Text Input → Edit** (Input Sources on older versions), add a Thai keyboard layout and an English one, such as Thai and ABC. Select either layout.
+2. Turn **off** the macOS option to use Caps Lock to switch input sources. Otherwise two handlers could switch back and forth. If the app cannot verify that this option is off, it stays paused.
+3. Open `~/Applications/CapsLockNoDelay.app` in Finder. **Opening the app starts switching as soon as setup is complete.** Previous mode and on/off preferences are ignored. If you have a login item for this app, the same behavior applies at login.
+4. If the ⇪ menu says **Allow Input Monitoring…**, select that status and allow this copy in **Privacy & Security → Input Monitoring** (Security & Privacy → Privacy on older versions). Reopen the app if macOS requires it. Accessibility access is not required.
 
-If macOS already uses Caps Lock to switch input sources, the app stays inactive to avoid switching twice. To let the app handle taps, turn that option off yourself in System Settings → Keyboard → Input Sources (Text Input → Edit on some versions). An unset `TISRomanSwitchState` uses normal Caps Lock behavior; an unexpected value pauses the app. The app doesn't edit your keyboard preferences or input source list.
+The ⇪ menu shows the current status and **Quit CapsLockNoDelay**. **Ready** means the listener has a keyboard and a supported layout, not that a physical press was tested. The app rechecks setup every five seconds, reconnects after wake and tracks each keyboard independently. If a switch is not confirmed, check the selected layout and press again. No second request is made for that press.
 
-| Mode | What happens |
-| --- | --- |
-| Automatic | Tries the built-in `CapsLockDelayOverride` first. If the value reads back as zero, no key monitor or permission is needed. This confirms the setting, **not** the behavior of a specific keyboard. If taps still fail, choose Compatibility. |
-| Compatibility | Watches only Caps Lock edges. On release before 180 ms, it checks the lock state and only toggles if it hasn't already changed. Holds are left to macOS. |
-| Language: ไทย ↔ English | Add Thai and English input sources yourself and select one of them. A short tap selects an enabled source in the other language. A change during the press is left alone. If several layouts match, the first available match is used. |
+## Behavior and limits
 
-Only Compatibility, Language and Automatic's fallback need **Input Monitoring**. Choose **Allow Input Monitoring…** or go to System Settings → Privacy & Security → Input Monitoring, then **Retry**. On older systems look under Security & Privacy → Privacy. Reopen the app if macOS requires it. No Accessibility permission is requested. **Diagnostics** shows mode, status and switching settings, not keystrokes or typed text.
-
-## Recovery and rollback
-
-- Automatic reads `hidutil property --get CapsLockDelayOverride`. It tries zero only for an unset or default (`-1`) value, preserves pre-existing overrides and falls back if the setting is unavailable or ineffective. If a write cannot be verified, it pauses rather than starting a second handler. Use **Retry** after correcting the problem.
-- The override affects the system, not one keyboard. On disable, mode change or normal quit the app tries to reset its own zero to the default (`-1`), not overwrite a different value. A crash may leave the override set; an identical zero written by another tool cannot be distinguished. Check the value first. If you know the previous setting was the default, the manual reset is `hidutil property --set '{"CapsLockDelayOverride":-1}'`. Support and persistence vary by macOS version.
-- The app rechecks settings and monitoring access periodically and after wake. Device changes clear unfinished presses. If a keyboard misses taps after reconnecting, choose **Retry**. Hardware, sandbox restrictions, remappers and the timing of macOS changes can affect results. Monitoring does not suppress native events; a language tap may also change Caps Lock. Avoid pressing Caps Lock on multiple keyboards at once.
-- To uninstall, turn off Launch at Login, disable and quit the app, then move the user copy to the Trash. Restore your saved copy if needed. Remove any unwanted permission in System Settings.
+- The app reads the current source on each press. It chooses the first enabled, selectable keyboard layout for the opposite primary language. Other languages and input methods are left alone. The app refreshes its layout list when macOS reports a change to enabled sources.
+- The listener filters for Caps Lock only. It does not log typing, block events, rewrite keys, change the Caps Lock state or edit system preferences. **macOS may still toggle capitalization and the LED, especially on a hold.** If that happens, try **Keyboard → Keyboard Shortcuts → Modifier Keys → Caps Lock → No Action** for that keyboard. Test again: on some setups the remap may also stop detection. Restore the original mapping if it does; to avoid the side effect, quit the app and use the macOS input-source shortcut instead.
+- The request runs as soon as the app receives the down event. The OS or foreground app can still process the next character before the new layout takes effect. A delayed, missed or reordered hardware event is not something the app can replay.
+- To stop switching, quit the app. To uninstall, move the user copy to the Trash. Restore your saved copy if needed. Remove any old login entry or monitoring permission yourself in System Settings.
 
 ## Verify a change
 
-`./Tests/run.sh` exercises state transitions with simulated hardware, input sources and settings, plus installer refusal cases in a temporary home. It does not launch the app. Before releasing, check the following on a Mac:
+`./Tests/run.sh` exercises press ordering and recovery with simulated keyboards, layouts and settings, plus installer refusal cases in a temporary home. It does not launch the app, type characters or measure OS latency.
 
-1. With built-in and external keyboards, try short taps, rapid taps and holds from both lock states. Check the LED and typed case. Repeat after sleep and reconnect.
-2. Test Automatic with and without an existing override. Confirm the setting after disabling and quitting. Try Compatibility if readback succeeds but taps still fail.
-3. Deny, grant and revoke Input Monitoring; try **Retry**. Check that disabling stops handling taps. Test opt-in login, approval and removal.
-4. With Thai and English enabled, check one switch per tap in both directions. Remove one source, restore it and retry. Turn on macOS Caps Lock switching and confirm the app yields to the system.
+For a physical A/B check, run the previous language build and this build **one at a time**, with the same keyboard, layouts and blank TextEdit document. From each starting language, press Caps Lock and immediately type the same letter before releasing Caps Lock. Compare the first character and input indicator over several trials. Repeat with rapid taps and a long hold; check for exactly one change per press, capitalization and LED changes. Repeat after sleep and keyboard reconnect. Separately check quitting and reopening, denied access, a missing layout and macOS switching enabled.

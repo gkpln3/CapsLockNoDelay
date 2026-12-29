@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d "${TMPDIR:-/tmp}/caps-tests.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-sources=(CapsLockNoDelay/{AppDelegate,CapsLockManager,InputSourceManager,KeyboardMonitor,KeyboardPolicy}.swift)
+sources=(CapsLockNoDelay/{AppDelegate,InputSourceManager,KeyboardMonitor,KeyboardPolicy}.swift)
 xcrun swiftc -swift-version 5 -warnings-as-errors "${sources[@]}" Tests/main.swift -o "$work/tests"
 "$work/tests"
 
