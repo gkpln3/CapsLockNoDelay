@@ -7,17 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		E134F549292CF8B100F3B1BD /* Toggleable.swift in Sources */ = {isa = PBXBuildFile; fileRef = E134F548292CF8B100F3B1BD /* Toggleable.swift */; };
+		E134F549292CF8B100F3B1BD /* KeyboardPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E134F548292CF8B100F3B1BD /* KeyboardPolicy.swift */; };
+		AB34F549292CF8B100F3B1BD /* KeyboardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB34F548292CF8B100F3B1BD /* KeyboardMonitor.swift */; };
 		E164C65B292CF03B00962260 /* InputSourceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E164C65A292CF03B00962260 /* InputSourceManager.swift */; };
 		E1927176254D7F2D00070EA7 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1927175254D7F2D00070EA7 /* AppDelegate.swift */; };
 		E192717A254D7F2E00070EA7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E1927179254D7F2E00070EA7 /* Assets.xcassets */; };
 		E1927191254D8B2400070EA7 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1927190254D8B2400070EA7 /* main.swift */; };
-		E1927197254D91F100070EA7 /* CapsLockManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1927196254D91F100070EA7 /* CapsLockManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		E134F548292CF8B100F3B1BD /* Toggleable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Toggleable.swift; sourceTree = "<group>"; };
-		E157028229492C8F00B2FF3A /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
+		E134F548292CF8B100F3B1BD /* KeyboardPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardPolicy.swift; sourceTree = "<group>"; };
+		AB34F548292CF8B100F3B1BD /* KeyboardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardMonitor.swift; sourceTree = "<group>"; };
 		E164C65A292CF03B00962260 /* InputSourceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputSourceManager.swift; sourceTree = "<group>"; };
 		E1927172254D7F2D00070EA7 /* CapsLockNoDelay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CapsLockNoDelay.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E1927175254D7F2D00070EA7 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -25,7 +25,6 @@
 		E192717E254D7F2E00070EA7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E192717F254D7F2E00070EA7 /* CapsLockNoDelay.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CapsLockNoDelay.entitlements; sourceTree = "<group>"; };
 		E1927190254D8B2400070EA7 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
-		E1927196254D91F100070EA7 /* CapsLockManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CapsLockManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -39,20 +38,11 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		E157028129492C8F00B2FF3A /* Frameworks */ = {
-			isa = PBXGroup;
-			children = (
-				E157028229492C8F00B2FF3A /* ServiceManagement.framework */,
-			);
-			name = Frameworks;
-			sourceTree = "<group>";
-		};
 		E1927169254D7F2D00070EA7 = {
 			isa = PBXGroup;
 			children = (
 				E1927174254D7F2D00070EA7 /* CapsLockNoDelay */,
 				E1927173254D7F2D00070EA7 /* Products */,
-				E157028129492C8F00B2FF3A /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -67,10 +57,10 @@
 		E1927174254D7F2D00070EA7 /* CapsLockNoDelay */ = {
 			isa = PBXGroup;
 			children = (
-				E1927196254D91F100070EA7 /* CapsLockManager.swift */,
 				E164C65A292CF03B00962260 /* InputSourceManager.swift */,
 				E1927175254D7F2D00070EA7 /* AppDelegate.swift */,
-				E134F548292CF8B100F3B1BD /* Toggleable.swift */,
+				E134F548292CF8B100F3B1BD /* KeyboardPolicy.swift */,
+				AB34F548292CF8B100F3B1BD /* KeyboardMonitor.swift */,
 				E1927190254D8B2400070EA7 /* main.swift */,
 				E1927179254D7F2E00070EA7 /* Assets.xcassets */,
 				E192717E254D7F2E00070EA7 /* Info.plist */,
@@ -149,8 +139,8 @@
 			files = (
 				E1927176254D7F2D00070EA7 /* AppDelegate.swift in Sources */,
 				E1927191254D8B2400070EA7 /* main.swift in Sources */,
-				E134F549292CF8B100F3B1BD /* Toggleable.swift in Sources */,
-				E1927197254D91F100070EA7 /* CapsLockManager.swift in Sources */,
+				E134F549292CF8B100F3B1BD /* KeyboardPolicy.swift in Sources */,
+				AB34F549292CF8B100F3B1BD /* KeyboardMonitor.swift in Sources */,
 				E164C65B292CF03B00962260 /* InputSourceManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
